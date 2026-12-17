@@ -1,0 +1,3 @@
+Livrothèque V1 — prototype
+Décompresser puis publier les fichiers à la racine d'un dépôt GitHub Pages (HTTPS). Ouvrir le site, installer via le navigateur. Tester sur une collection fictive avant usage réel.
+Recherche Google Books et Open Library : résultats à sélectionner, non exhaustifs. BnF non intégrée. OCR et ZXing chargés depuis CDN, nécessitent Internet au premier usage. Dictée dépend du navigateur et peut nécessiter Internet. Export CSV compatible Excel, pas XLSX. Couvertures distantes mises en cache si chargées, pas intégrées automatiquement dans JSON. Ne pas effacer les données du navigateur sans sauvegarde. Aucun test sur téléphone réel effectué.
