@@ -25,7 +25,7 @@ function backupFolderLabel(){return backupFolder?.label||'Non configuré — té
 async function chooseBackupFolder(){let p=await window.showDirectoryPicker({mode:'readwrite'});let h=p.name===backupFolderName?p:await p.getDirectoryHandle(backupFolderName,{create:true});let v={handle:h,label:p.name===backupFolderName?h.name:p.name+'/'+h.name};backupFolder=v;try{await backupFolderStore(v)}catch(e){msg('Dossier utilisable, mais mémorisation impossible : '+e.message)}return v}
 async function changeBackupFolder(){if(!window.showDirectoryPicker){alert('Sélection de dossier indisponible sur ce navigateur.');return}try{await chooseBackupFolder();settings()}catch(e){if(e.name!=='AbortError')alert('Dossier inaccessible : '+e.message)}}
 async function backup(ext='json'){if(backupFolderBusy)return;backupFolderBusy=true;let name='livrotheque_'+stamp()+'_'+new Date().toISOString().slice(17,23).replace('.','-')+'_'+Math.random().toString(36).slice(2,8)+'.'+ext,content=backupData(),type=ext==='json'?'application/json':'text/plain';try{if(!window.showDirectoryPicker){download(name,content,type);closeM();return}let v=backupFolder;if(!v){v=await chooseBackupFolder()}let h=v.handle;if(await h.queryPermission({mode:'readwrite'})!=='granted'&&await h.requestPermission({mode:'readwrite'})!=='granted')throw Error('Autorisation refusée');let f=await h.getFileHandle(name,{create:true}),w=await f.createWritable();try{await w.write(new Blob([content],{type}));await w.close()}catch(e){try{await w.abort()}catch{}throw e}closeM();msg('Sauvegarde enregistrée : '+v.label+'/'+name)}catch(e){if(confirm('Sauvegarde dans le dossier impossible ou annulée. Télécharger le fichier normalement ?')){download(name,content,type);closeM()}}finally{backupFolderBusy=false}}
-function backupFormat(){show('<h2>Sauvegarder ma collection</h2><div class="add-options">'+btn('Sauvegarder en JSON',"backup('json')",true)+btn('Sauvegarder en TXT',"backup('txt')",true)+btn('Fermer','backupMenu()',true)+'</div>')}let pendingBackup=null;async function importBackup(input){try{let raw=JSON.parse(await input.files[0].text());let valid=d=>Array.isArray(d)&&d.every(c=>typeof c.name==='string'&&Array.isArray(c.editions)&&c.editions.every(e=>Array.isArray(e.books)));let ps=raw.profiles||[{id:uid(),name:'Utilisateur 1',language:'fre',data:raw.data}];if(!Array.isArray(ps)||!ps.length||!ps.every(p=>typeof p.name==='string'&&valid(p.data)))throw Error('Format invalide');pendingBackup={ps,active:raw.activeProfile};show('<h2>Importer une sauvegarde</h2><p>'+ps.length+' utilisateur(s)</p><div class="add-options">'+btn('Restaurer (remplacer tout)','restoreAll()',true)+btn('Fusionner sans écraser','mergeAll()',true)+btn('Fermer','closeM()',true)+'</div>')}catch(e){msg('Import impossible : '+e.message)}input.value=''}async function restoreAll(){if(!pendingBackup||!confirm('Remplacer tous les utilisateurs et leurs collections ?'))return;profiles=pendingBackup.ps.map(p=>({...p,id:p.id||uid()}));activateProfile(profiles.find(p=>p.id===pendingBackup.active)?.id||profiles[0].id);pendingBackup=null;closeM();await changed()}async function mergeAll(){if(!pendingBackup)return;syncProfile();for(let p of pendingBackup.ps){let dest=profiles.find(x=>x.id===p.id)||profiles.find(x=>norm(x.name)===norm(p.name));if(!dest){profiles.push({...p,id:uid()});continue}for(let c of p.data){let dc=dest.data.find(x=>norm(x.name)===norm(c.name));if(!dc){dest.data.push({...c,id:uid()});continue}for(let e of c.editions){let de=dc.editions.find(x=>norm(x.name)===norm(e.name));if(!de){dc.editions.push({...e,id:uid()});continue}for(let b of e.books){let old=de.books.find(x=>sameEdition(x,b));if(!old)de.books.push({...b,id:uid()});else{old.owned=old.owned||b.owned;old.read=old.read||b.read;if(!old.alternatives&&b.alternatives)old.alternatives=b.alternatives}}}}}pendingBackup=null;closeM();await changed();msg('Fusion terminée')}async function shareBackup(){let f=new File([backupData()],'livrotheque_'+stamp()+'.txt',{type:'text/plain'});try{if(navigator.canShare?.({files:[f]}))await navigator.share({files:[f],title:'Livrothèque'});else download(f.name,await f.text(),'text/plain')}catch(e){if(e.name!=='AbortError')msg(e.message)}}async function eraseAll(){if(!confirm('Effacer les bibliothèques de tous les utilisateurs ? Les profils seront conservés.'))return;for(let p of profiles)p.data=[];activateProfile(activeProfile);closeM();await changed()}function exportCSV(){let rows=[['Collection','Édition',...Object.values(fields),'Possédé','Lu']];for(let c of data)for(let e of c.editions)for(let b of e.books)rows.push([c.name,e.name,...Object.keys(fields).map(k=>b[k]),b.owned?'Oui':'Non',b.read?'Oui':'Non']);download('livrotheque_'+stamp()+'.csv','\ufeff'+rows.map(r=>r.map(v=>'"'+String(v??'').replace(/^[=+@-]/,"'$&").replaceAll('"','""')+'"').join(';')).join('\r\n'),'text/csv')}function backupMenu(){show('<div class="dialogtop"><h2>Gestion de ma collection</h2>'+btn('Fermer','closeM()',true)+'</div><div class="add-options">'+[['↓','Sauvegarder ma collection','Enregistrer un fichier JSON ou TXT','backupFormat()'],['↑','Importer une sauvegarde','Restaurer ou fusionner un fichier JSON ou TXT',"closeM();$('restore').click()"],['✉','Envoyer ma collection','Partager la sauvegarde complète','shareBackup()'],['↗','Partager la Livrothèque','Envoyer le lien de l’application','shareApp()'],['⌫','Effacer ma collection','','eraseAll()']].map(([icon,t,d,fn],i)=>(i===4?'<hr>':'')+btn('<span class="backup-symbol">'+icon+'</span><span><b>'+t+'</b><br><small>'+d+'</small></span>',fn,i===2)).join('')+'</div>')}function quitApp(){window.close();setTimeout(()=>msg('Fermez cette fenêtre si le navigateur ne permet pas la fermeture automatique.'),250)}async function shareApp(){let url='https://franckmillet.github.io/livrotheque/';try{if(navigator.share)await navigator.share({title:'Livrothèque',url});else{await navigator.clipboard.writeText(url);msg('Lien copié')}}catch(e){if(e.name!=='AbortError')msg(url)}}function about(){show(`<div style="text-align:center"><img src="icon512.png" alt="Logo Livrothèque" style="width:128px;height:128px;object-fit:contain;border-radius:50%"><h2>Livro<em>thèque</em></h2><p>Version 4.8</p><p>Franck Millet</p><div class="row" style="justify-content:center">${btn('Fermer','closeM()',true)}</div></div>`)}if('serviceWorker'in navigator){window.addEventListener('load',async()=>{let notice=$('updateNotice'),apply=$('updateApply'),later=$('updateLater'),status=$('updateStatus'),badge=$('updateBadge'),registration,dismissed=false,applying=false,reloading=false;let reload=()=>{if(!reloading){reloading=true;location.reload()}},showUpdate=()=>{let pending=!!(registration?.waiting&&navigator.serviceWorker.controller);badge.hidden=!pending;notice.hidden=!pending||dismissed};navigator.serviceWorker.addEventListener('controllerchange',reload);later.onclick=()=>{dismissed=true;showUpdate()};badge.onclick=()=>{dismissed=false;showUpdate()};apply.onclick=()=>{let worker=registration?.waiting;if(!worker){reload();return}applying=true;apply.disabled=later.disabled=true;status.textContent='Installation en cours…';worker.postMessage('SKIP');setTimeout(()=>{if(applying&&!reloading){applying=false;apply.disabled=later.disabled=false;status.textContent='Installation non confirmée. Réessaie ou relance Livrothèque.';showUpdate()}},12000)};try{registration=await navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'});let watch=w=>w?.addEventListener('statechange',()=>{if(w.state==='installed'){dismissed=false;showUpdate();setTimeout(showUpdate,200)}});registration.addEventListener('updatefound',()=>watch(registration.installing));watch(registration.installing);let check=(remind=false)=>{if(remind&&!applying)dismissed=false;showUpdate();registration.update().then(showUpdate).catch(()=>{})};check(true);window.addEventListener('pageshow',()=>check(true));document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')check(true)});setInterval(()=>{if(document.visibilityState==='visible')check()},60000)}catch(e){console.warn(e)}})} (async()=>{try{db=await openDB();let stored=await new Promise((ok,no)=>{let r=db.transaction('state').objectStore('state').get('data');r.onsuccess=()=>ok(r.result||[]);r.onerror=no});profiles=Array.isArray(stored)?(stored.length?[{id:uid(),name:'Utilisateur 1',language:bookLang,data:stored}]:[]):(stored.profiles||[]);if(profiles.length===1&&profiles[0].name==='Utilisateur 1'&&!profiles[0].data.length)profiles=[];if(profiles.length)activateProfile(profiles.find(p=>p.id===stored.activeProfile)?.id||profiles[0].id);for(let p of profiles)for(let c of p.data){expandAuthor(c);normalizePublishers(c)}await save()}catch(e){msg('Stockage indisponible : '+e.message);return}try{render()}catch(e){msg('Erreur d’affichage : '+e.message)}})();
+function backupFormat(){show('<h2>Sauvegarder ma collection</h2><div class="add-options">'+btn('Sauvegarder en JSON',"backup('json')",true)+btn('Sauvegarder en TXT',"backup('txt')",true)+btn('Fermer','backupMenu()',true)+'</div>')}let pendingBackup=null;async function importBackup(input){try{let raw=JSON.parse(await input.files[0].text());let valid=d=>Array.isArray(d)&&d.every(c=>typeof c.name==='string'&&Array.isArray(c.editions)&&c.editions.every(e=>Array.isArray(e.books)));let ps=raw.profiles||[{id:uid(),name:'Utilisateur 1',language:'fre',data:raw.data}];if(!Array.isArray(ps)||!ps.length||!ps.every(p=>typeof p.name==='string'&&valid(p.data)))throw Error('Format invalide');pendingBackup={ps,active:raw.activeProfile};show('<h2>Importer une sauvegarde</h2><p>'+ps.length+' utilisateur(s)</p><div class="add-options">'+btn('Restaurer (remplacer tout)','restoreAll()',true)+btn('Fusionner sans écraser','mergeAll()',true)+btn('Fermer','closeM()',true)+'</div>')}catch(e){msg('Import impossible : '+e.message)}input.value=''}async function restoreAll(){if(!pendingBackup||!confirm('Remplacer tous les utilisateurs et leurs collections ?'))return;profiles=pendingBackup.ps.map(p=>({...p,id:p.id||uid()}));activateProfile(profiles.find(p=>p.id===pendingBackup.active)?.id||profiles[0].id);pendingBackup=null;closeM();await changed()}async function mergeAll(){if(!pendingBackup)return;syncProfile();for(let p of pendingBackup.ps){let dest=profiles.find(x=>x.id===p.id)||profiles.find(x=>norm(x.name)===norm(p.name));if(!dest){profiles.push({...p,id:uid()});continue}for(let c of p.data){let dc=dest.data.find(x=>norm(x.name)===norm(c.name));if(!dc){dest.data.push({...c,id:uid()});continue}for(let e of c.editions){let de=dc.editions.find(x=>norm(x.name)===norm(e.name));if(!de){dc.editions.push({...e,id:uid()});continue}for(let b of e.books){let old=de.books.find(x=>sameEdition(x,b));if(!old)de.books.push({...b,id:uid()});else{old.owned=old.owned||b.owned;old.read=old.read||b.read;if(!old.alternatives&&b.alternatives)old.alternatives=b.alternatives}}}}}pendingBackup=null;closeM();await changed();msg('Fusion terminée')}async function shareBackup(){let f=new File([backupData()],'livrotheque_'+stamp()+'.txt',{type:'text/plain'});try{if(navigator.canShare?.({files:[f]}))await navigator.share({files:[f],title:'Livrothèque'});else download(f.name,await f.text(),'text/plain')}catch(e){if(e.name!=='AbortError')msg(e.message)}}async function eraseAll(){if(!confirm('Effacer les bibliothèques de tous les utilisateurs ? Les profils seront conservés.'))return;for(let p of profiles)p.data=[];activateProfile(activeProfile);closeM();await changed()}function exportCSV(){let rows=[['Collection','Édition',...Object.values(fields),'Possédé','Lu']];for(let c of data)for(let e of c.editions)for(let b of e.books)rows.push([c.name,e.name,...Object.keys(fields).map(k=>b[k]),b.owned?'Oui':'Non',b.read?'Oui':'Non']);download('livrotheque_'+stamp()+'.csv','\ufeff'+rows.map(r=>r.map(v=>'"'+String(v??'').replace(/^[=+@-]/,"'$&").replaceAll('"','""')+'"').join(';')).join('\r\n'),'text/csv')}function backupMenu(){show('<div class="dialogtop"><h2>Gestion de ma collection</h2>'+btn('Fermer','closeM()',true)+'</div><div class="add-options">'+[['↓','Sauvegarder ma collection','Enregistrer un fichier JSON ou TXT','backupFormat()'],['↑','Importer une sauvegarde','Restaurer ou fusionner un fichier JSON ou TXT',"closeM();$('restore').click()"],['✉','Envoyer ma collection','Partager la sauvegarde complète','shareBackup()'],['↗','Partager la Livrothèque','Envoyer le lien de l’application','shareApp()'],['⌫','Effacer ma collection','','eraseAll()']].map(([icon,t,d,fn],i)=>(i===4?'<hr>':'')+btn('<span class="backup-symbol">'+icon+'</span><span><b>'+t+'</b><br><small>'+d+'</small></span>',fn,i===2)).join('')+'</div>')}function quitApp(){window.close();setTimeout(()=>msg('Fermez cette fenêtre si le navigateur ne permet pas la fermeture automatique.'),250)}async function shareApp(){let url='https://franckmillet.github.io/livrotheque/';try{if(navigator.share)await navigator.share({title:'Livrothèque',url});else{await navigator.clipboard.writeText(url);msg('Lien copié')}}catch(e){if(e.name!=='AbortError')msg(url)}}function about(){show(`<div style="text-align:center"><img src="icon512.png" alt="Logo Livrothèque" style="width:128px;height:128px;object-fit:contain;border-radius:50%"><h2>Livro<em>thèque</em></h2><p>Version 4.9</p><p>Franck Millet</p><div class="row" style="justify-content:center">${btn('Fermer','closeM()',true)}</div></div>`)}if('serviceWorker'in navigator){window.addEventListener('load',async()=>{let notice=$('updateNotice'),apply=$('updateApply'),later=$('updateLater'),status=$('updateStatus'),badge=$('updateBadge'),registration,dismissed=false,applying=false,reloading=false;let reload=()=>{if(!reloading){reloading=true;location.reload()}},showUpdate=()=>{let pending=!!(registration?.waiting&&navigator.serviceWorker.controller);badge.hidden=!pending;notice.hidden=!pending||dismissed};navigator.serviceWorker.addEventListener('controllerchange',reload);later.onclick=()=>{dismissed=true;showUpdate()};badge.onclick=()=>{dismissed=false;showUpdate()};apply.onclick=()=>{let worker=registration?.waiting;if(!worker){reload();return}applying=true;apply.disabled=later.disabled=true;status.textContent='Installation en cours…';worker.postMessage('SKIP');setTimeout(()=>{if(applying&&!reloading){applying=false;apply.disabled=later.disabled=false;status.textContent='Installation non confirmée. Réessaie ou relance Livrothèque.';showUpdate()}},12000)};try{registration=await navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'});let watch=w=>w?.addEventListener('statechange',()=>{if(w.state==='installed'){dismissed=false;showUpdate();setTimeout(showUpdate,200)}});registration.addEventListener('updatefound',()=>watch(registration.installing));watch(registration.installing);let check=(remind=false)=>{if(remind&&!applying)dismissed=false;showUpdate();registration.update().then(showUpdate).catch(()=>{})};check(true);window.addEventListener('pageshow',()=>check(true));document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')check(true)});setInterval(()=>{if(document.visibilityState==='visible')check()},60000)}catch(e){console.warn(e)}})} (async()=>{try{db=await openDB();let stored=await new Promise((ok,no)=>{let r=db.transaction('state').objectStore('state').get('data');r.onsuccess=()=>ok(r.result||[]);r.onerror=no});profiles=Array.isArray(stored)?(stored.length?[{id:uid(),name:'Utilisateur 1',language:bookLang,data:stored}]:[]):(stored.profiles||[]);if(profiles.length===1&&profiles[0].name==='Utilisateur 1'&&!profiles[0].data.length)profiles=[];if(profiles.length)activateProfile(profiles.find(p=>p.id===stored.activeProfile)?.id||profiles[0].id);for(let p of profiles)for(let c of p.data){expandAuthor(c);normalizePublishers(c)}await save()}catch(e){msg('Stockage indisponible : '+e.message);return}try{render()}catch(e){msg('Erreur d’affichage : '+e.message)}})();
 
 function contextAuthor(){let c=col();return c&&(authorCollection(c)||c.kind==='personal')?c.name:''}function contextPublisher(){return col()?.editions.find(e=>e.id===publisherFilter)?.name||''}function renderHeader(){let el=$('headerUser');if(!el)return;let ready=profiles.length>0,owned=data.flatMap(books).filter(b=>b.owned).length;for(let [node,hidden] of [[document.querySelector('.header-users'),!ready],[document.querySelector('.header-add'),!ready||!data.flatMap(books).length],[document.querySelector('.header-summary'),!ready],[$('readingButton'),!owned]])if(node)node.hidden=hidden;el.innerHTML=profiles.map(p=>'<option value="'+esc(p.id)+'" '+(p.id===activeProfile?'selected':'')+'>'+esc(p.name)+'</option>').join('');if($('headerStats'))$('headerStats').textContent=data.length+' collection(s) · '+data.flatMap(books).filter(b=>b.owned).length+' livres possédés'}async function headerSwitch(id){closeM();syncProfile();activateProfile(id);publisherFilter='all';filter='all';await changed()}let lastReading=null;function randomReading(){let pool=data.flatMap(books).filter(b=>b.owned&&!b.read);let unique=[];for(let b of pool)if(!unique.some(x=>sameTitle(x,b)))unique.push(b);let options=unique.filter(b=>!lastReading||!sameTitle(b,lastReading));if(!options.length)options=unique;if(!options.length){show('<h2 style="text-align:center">Qu’est-ce qu’on va lire ?</h2><p>Aucun livre possédé et non lu.</p>'+btn('Fermer','closeM()',true));return}let b=options[Math.floor(Math.random()*options.length)];lastReading=b;show('<h2 style="text-align:center">Qu’est-ce qu’on va lire ?</h2><div class="reading-choice">'+coverThumb(b)+'<h3>'+esc(b.title)+'</h3><p>'+esc(b.author)+'</p></div><div class="add-options">'+btn('Un autre livre','randomReading()',true)+btn('Fermer','closeM()',true)+'</div>')}
 
@@ -44,7 +44,220 @@ function privateOutConfirm(){let dest=data.find(x=>x.id===$('privateDest').value
 function cleanEmptyCollections(){let before=data.length;data=data.filter(c=>c.kind==='private'||books(c).length>0);return data.length!==before}
 
 function needsCover(b){return b.coverSource!=='Personnalisée'&&(!b.cover||b.coverSource==='Provisoire')}
-function missingCoverDialog(){let n=books(col()).filter(needsCover).length;show('<h2>Couvertures manquantes</h2><p>'+n+' couverture(s) à rechercher dans cette collection.</p>'+btn('Rechercher','findMissingCovers()',true)+' '+btn('Fermer','closeM()',true))}
-async function findMissingCovers(){let c=col(),profile=activeProfile,targets=books(c).filter(needsCover),copies=targets.map(b=>({...b,cover:'',coverSource:''}));show('<h2>Recherche des couvertures</h2><p id="coverStatus">Recherche…</p><progress id="coverProgress" max="'+(targets.length||1)+'" value="0" style="width:100%"></progress>'+btn('Annuler','closeM()',true));let st=$('coverStatus'),bar=$('coverProgress');try{await enrichCovers(copies,{set textContent(v){if(st.isConnected){st.textContent=v;bar.value=Number(v.match(/\d+/)?.[0]||0)}}});if(!st.isConnected||!modal.open||activeProfile!==profile||col()!==c)return;let remaining=copies.filter(needsCover),done=0;for(let b of remaining){if(!st.isConnected||!modal.open||activeProfile!==profile||col()!==c)return;st.textContent='Recherche par éditeur : '+(done+1)+' / '+remaining.length;bar.max=remaining.length;bar.value=done;await coverByPublisher(b,c,()=>st.isConnected&&modal.open);bar.value=++done}if(!st.isConnected||!modal.open||activeProfile!==profile||col()!==c)return;let found=0,previous=[];copies.forEach((b,i)=>{let t=targets[i];if(b.cover&&b.coverSource!=='Provisoire'&&needsCover(t)){previous.push([t,t.cover,t.coverSource]);t.cover=b.cover;t.coverSource=b.coverSource;found++}});try{await save()}catch(e){previous.forEach(([t,cover,source])=>{t.cover=cover;t.coverSource=source});throw e}sessionImages.delete(c.id);render();show('<h2>Recherche terminée</h2><p>Couvertures manquantes : '+targets.length+'</p><p>Couvertures trouvées : '+found+'</p><p>Couvertures non trouvées : '+(targets.length-found)+'</p><progress max="'+(targets.length||1)+'" value="'+found+'" style="width:100%"></progress>'+btn('Fermer','closeM()',true))}catch(e){if(st.isConnected)st.textContent='Recherche impossible : '+e.message}}
 
-async function coverByPublisher(b,c,active){if(!b.title||!b.author||!publisherKey(b.publisher))return;let match=x=>norm(x.title)===norm(b.title)&&authorKey(x.author)===authorKey(b.author)&&publisherKey(x.publisher)===publisherKey(b.publisher);let candidates=[...books(c),...(b.alternatives||[])].filter(x=>match(x)&&x.cover&&!needsCover(x)&&x.coverSource!=='Personnalisée');if(candidates.length){b.cover=candidates[0].cover;b.coverSource=candidates[0].coverSource;return}try{let list=await bnfSearch([b.title,b.author,b.publisher].join(' '),false,false);if(!active())return;let seen=new Set([isbn(b.isbn)]);let variants=list.filter(x=>{let n=isbn(x.isbn);if(!match(x)||!n||seen.has(n))return false;seen.add(n);return true}).slice(0,6);for(let x of variants){if(!active())return;let copy={...x,cover:'',coverSource:''};await enrichCovers([copy],{textContent:''});if(!needsCover(copy)){b.cover=copy.cover;b.coverSource=copy.coverSource;return}}}catch{}if(!active())return;try{let q='intitle:'+b.title+' inauthor:'+b.author+' inpublisher:'+b.publisher;let d=await json('https://www.googleapis.com/books/v1/volumes?maxResults=20&q='+encodeURIComponent(q));for(let item of d.items||[]){if(!active())return;let v=item.volumeInfo||{};if(!match({title:v.title,author:(v.authors||[]).join(' ; '),publisher:v.publisher}))continue;let u=v.imageLinks?.thumbnail?.replace(/^http:/,'https:');if(!u)continue;let ok=await new Promise(resolve=>{let im=new Image(),t=setTimeout(()=>resolve(false),8000);im.onload=()=>{clearTimeout(t);resolve(im.naturalWidth>1&&im.naturalHeight>1)};im.onerror=()=>{clearTimeout(t);resolve(false)};im.src=u});if(ok){b.cover=u;b.coverSource='Google Books';return}}}catch{}}
+let missingCoverSession=null;
+function missingCoverDialog(){
+  let c=col();if(!c)return;
+  let n=books(c).filter(needsCover).length;
+  show('<h2>Couvertures manquantes</h2><p>'+n+' couverture(s) à rechercher dans cette collection.</p><div class="row">'+btn('Rechercher','findMissingCovers()',true)+' '+btn('Fermer','closeM()',true)+'</div>')
+}
+function coverISBN(raw){
+  let n=cleanISBN(raw);if(n.length!==10)return n;
+  let pre='978'+n.slice(0,9);
+  return pre+((10-[...pre].reduce((s,v,i)=>s+Number(v)*(i%2?3:1),0)%10)%10)
+}
+function coverTitleKey(s){return norm(String(s||'').replace(/\s*[:：]\s*.*$/,''))}
+function coverAuthorMatch(a,b){
+  let aa=norm(a).split(' ').filter(Boolean),bb=norm(b).split(' ').filter(Boolean);
+  if(!aa.length||!bb.length)return false;
+  if(authorKey(a)===authorKey(b))return true;
+  // Accept an initial instead of a full first name, or a middle name omitted.
+  let shared=aa.filter(x=>x.length>2&&bb.includes(x));
+  if(!shared.length)return false;
+  let short=aa.length<=bb.length?aa:bb,long=short===aa?bb:aa;
+  return short.length>=2&&short.every(x=>long.includes(x)||long.some(y=>(x.length===1||y.length===1)&&x[0]===y[0]))
+}
+function coverMatch(target,item){
+  let a=coverISBN(target.isbn),b=coverISBN(item.isbn);
+  if(a&&b&&a===b)return true;
+  let t=norm(target.title),u=norm(item.title);
+  if(!t||!u)return false;
+  // A subtitle may be absent from one catalogue; never confuse sequels or volumes.
+  if(t!==u&&!(coverTitleKey(target.title)===coverTitleKey(item.title)&&coverTitleKey(target.title).length>=5&&(!String(target.title).includes(':')||!String(item.title).includes(':'))))return false;
+  if(target.author)return coverAuthorMatch(target.author,item.author);
+  return !!target.publisher&&!!item.publisher&&publisherKey(target.publisher)===publisherKey(item.publisher)
+}
+function coverRank(target,item){
+  let a=coverISBN(target.isbn),b=coverISBN(item.isbn);
+  if(a&&b&&a===b)return 0;
+  let p=publisherKey(target.publisher);
+  return p&&p!=='editeur non renseigne'&&item.publisher&&publisherKey(item.publisher)===p?1:2
+}
+function coverURL(url){
+  if(typeof url!=='string')return '';
+  if(/^data:image\/(png|jpeg|webp);base64,/i.test(url))return url;
+  try{let u=new URL(url.replace(/^http:/i,'https:'));return u.protocol==='https:'?u.href:''}catch{return ''}
+}
+function checkCoverImage(url,session){
+  if(session.images.has(url))return session.images.get(url);
+  let p=new Promise(resolve=>{
+    let im=new Image(),finished=false,timeout;
+    const finish=result=>{if(finished)return;finished=true;clearTimeout(timeout);im.onload=im.onerror=null;resolve(result)};
+    timeout=setTimeout(()=>finish('timeout'),6500);
+    im.onload=()=>finish(im.naturalWidth>=40&&im.naturalHeight>=50?'ok':'missing');
+    im.onerror=()=>finish(navigator.onLine===false?'timeout':'missing');
+    im.src=url
+  });session.images.set(url,p);return p
+}
+async function coverRequest(session,source,url,type,errors){
+  // Open Library limits anonymous calls; space its search requests.
+  if(!session.active())return null;
+  if(session.blocked.has(source)){errors.add(source);return null}
+  if(source==='Open Library'){
+    const now=Date.now(),next=Math.max(now,session.olNext);
+    session.olNext=next+1200;
+    if(next>now)await new Promise(r=>setTimeout(r,next-now));
+    if(!session.active())return null
+  }
+  try{
+    let res=await fetch(url,{signal:AbortSignal.timeout(10000)});
+    if(!res.ok){if(res.status===429||res.status===403)session.blocked.add(source);throw Error('HTTP '+res.status)}
+    return type==='xml'?await res.text():await res.json()
+  }catch{errors.add(source);return null}
+}
+function directCoverCandidates(item){
+  let n=coverISBN(item.isbn);if(!n)return [];
+  return [
+    {...item,cover:'https://openapi.bnf.fr/couverture/image/image/recupererImage?EAN='+n+'&couverture=1',coverSource:'BnF'},
+    {...item,cover:'https://covers.openlibrary.org/b/isbn/'+n+'-M.jpg?default=false',coverSource:'Open Library'}
+  ]
+}
+async function googleCoverCandidates(b,session,errors,byISBN=false,byPublisher=false){
+  let n=coverISBN(b.isbn),q=byISBN?'isbn:'+n:'intitle:"'+String(b.title||'').replace(/"/g,'')+'"'+(b.author?' inauthor:'+String(b.author).replace(/"/g,''):'')+(byPublisher&&b.publisher?' inpublisher:"'+String(b.publisher).replace(/"/g,'')+'"':'');
+  if(byISBN&&!n||!byISBN&&!b.title)return [];
+  let d=await coverRequest(session,'Google Books','https://www.googleapis.com/books/v1/volumes?maxResults=20&q='+encodeURIComponent(q),'json',errors);
+  return (d?.items||[]).flatMap(x=>{
+    let v=x.volumeInfo||{},ids=(v.industryIdentifiers||[]).map(z=>coverISBN(z.identifier)).filter(Boolean);
+    let item={title:v.title||'',author:(v.authors||[]).join(' '),publisher:v.publisher||'',isbn:ids.includes(n)?n:ids[0]||'',cover:v.imageLinks?.thumbnail||v.imageLinks?.smallThumbnail||'',coverSource:'Google Books'};
+    return item.cover&&coverMatch(b,item)?[item]:[]
+  })
+}
+async function openLibraryCoverCandidates(b,session,errors){
+  if(!b.title)return [];
+  let query=new URLSearchParams({title:b.title,limit:'12',fields:'title,author_name,cover_i'});
+  if(b.author)query.set('author',b.author);
+  let d=await coverRequest(session,'Open Library','https://openlibrary.org/search.json?'+query,'json',errors);
+  return (d?.docs||[]).flatMap(v=>{
+    let item={title:v.title||'',author:(v.author_name||[]).join(' '),publisher:'',isbn:'',cover:v.cover_i?'https://covers.openlibrary.org/b/id/'+v.cover_i+'-M.jpg?default=false':'',coverSource:'Open Library'};
+    return item.cover&&coverMatch(b,item)?[item]:[]
+  })
+}
+async function bnfCoverEditions(b,session,errors){
+  if(!b.title)return [];
+  let q='bib.anywhere all "'+String(b.title).replace(/"/g,'')+'"';
+  let url='https://catalogue.bnf.fr/api/SRU?version=1.2&operation=searchRetrieve&recordSchema=unimarcxchange&maximumRecords=30&query='+encodeURIComponent(q);
+  const raw=await coverRequest(session,'BnF',url,'xml',errors);if(!raw)return [];
+  let d=new DOMParser().parseFromString(raw,'application/xml');
+  if(d.getElementsByTagNameNS('*','diagnostic').length||d.getElementsByTagName('parsererror').length){errors.add('BnF');return []}
+  return bnf(raw).map(v=>({title:v.Titre,author:v.Auteur,publisher:v.Éditeur,isbn:v.ISBN})).filter(x=>coverISBN(x.isbn)&&coverMatch(b,x)).sort((x,y)=>coverRank(b,x)-coverRank(b,y))
+}
+async function proposeMissingCovers(b,c,session){
+  let errors=new Set(),candidates=[],seen=new Set(),attempted=new Set();
+  async function add(items){
+    if(!session.active())return;
+    let unique=items.filter(x=>{x.cover=coverURL(x.cover);if(!x.cover||attempted.has(x.cover))return false;attempted.add(x.cover);return true});
+    await Promise.all(unique.map(async x=>{
+      let status=await checkCoverImage(x.cover,session);
+      if(status==='timeout')errors.add(x.coverSource||'Images');
+      if(status==='ok'&&!seen.has(x.cover)){seen.add(x.cover);candidates.push({...x,rank:coverRank(b,x)})}
+    }))
+  }
+  // Existing library covers, then the exact ISBN, then search the title and author.
+  let local=[...books(c),...(b.alternatives||[])].filter(x=>coverMatch(b,x)&&x.cover&&!needsCover(x)&&['BnF','Open Library','Google Books'].includes(x.coverSource)).map(x=>({...x}));
+  const exact=directCoverCandidates(b);
+  await add([...local.slice(0,6),...exact]);
+  if(!session.active())return {candidates:[],errors:[]};
+  if(!candidates.some(x=>x.rank===0)&&coverISBN(b.isbn))await add(await googleCoverCandidates(b,session,errors,true));
+  if(session.active()){
+    let [google,ol,variants]=await Promise.all([(async()=>{let same=b.publisher&&!candidates.some(x=>x.rank<=1)?await googleCoverCandidates(b,session,errors,false,true):[];let broad=await googleCoverCandidates(b,session,errors);return [...same,...broad]})(),openLibraryCoverCandidates(b,session,errors),bnfCoverEditions(b,session,errors)]);
+    let known=new Set([coverISBN(b.isbn)]),editions=variants.filter(x=>{let n=coverISBN(x.isbn);if(!n||known.has(n))return false;known.add(n);return true}).slice(0,4);
+    await add([...google.sort((x,y)=>coverRank(b,x)-coverRank(b,y)).slice(0,5),...ol.slice(0,3),...editions.flatMap(directCoverCandidates)])
+  }
+  const sources={'BnF':0,'Open Library':1,'Google Books':2};
+  candidates.sort((x,y)=>x.rank-y.rank||(sources[x.coverSource]??9)-(sources[y.coverSource]??9)||x.cover.localeCompare(y.cover));
+  return {candidates:candidates.slice(0,8),errors:[...errors]}
+}
+async function findMissingCovers(){
+  let c=col();if(!c)return;
+  let targets=books(c).filter(needsCover).map(b=>({...b})),profile=activeProfile;
+  show('<div class="dialogtop"><h2>Recherche des couvertures</h2>'+btn('Annuler','closeM()',true)+'</div><p id="coverStatus" role="status">Recherche…</p><progress id="coverProgress" max="'+(targets.length||1)+'" value="0" style="width:100%"></progress>');
+  let st=$('coverStatus'),bar=$('coverProgress'),session={c,profile,targets,rows:new Array(targets.length),images:new Map(),blocked:new Set(),olNext:0,active:()=>missingCoverSession===session&&st.isConnected&&modal.open&&activeProfile===profile&&col()===c};
+  missingCoverSession=session;
+  let next=0,done=0;
+  async function worker(){
+    while(session.active()&&next<targets.length){
+      let i=next++,b=targets[i];let result;
+      try{result=await proposeMissingCovers(b,c,session)}catch{result={candidates:[],errors:['Recherche']}}
+      if(!session.active())return;
+      session.rows[i]={book:b,...result,choice:0,checked:result.candidates.length>0};
+      bar.value=++done;st.textContent='Livres analysés : '+done+' / '+targets.length
+    }
+  }
+  await Promise.all([worker(),worker()]);
+  if(session.active())showCoverResults()
+}
+function liveCoverSession(){let s=missingCoverSession;return s&&s.c===col()&&s.profile===activeProfile?s:null}
+function coverCandidateLabel(x){
+  let match=['ISBN correspondant','Même éditeur','Autre édition à vérifier'][x.rank];
+  return [x.coverSource||'Bibliothèque',x.publisher||'Éditeur non confirmé',match].filter(Boolean).join(' · ')
+}
+function showCoverResults(scroll=0){
+  let s=liveCoverSession();if(!s)return;
+  let found=s.rows.filter(r=>r?.candidates.length),incomplete=s.rows.filter(r=>r&&!r.candidates.length&&r.errors.length),missing=s.targets.length-found.length-incomplete.length;
+  let trouble=[...new Set(s.rows.flatMap(r=>r?.errors||[]))];
+  show('<div class="cover-review"><div class="dialogtop"><h2>Couvertures trouvées</h2><button class="red" autofocus onclick="closeM()">Fermer</button></div>'+
+    '<p class="cover-summary">'+found.length+' / '+s.targets.length+' livre(s) avec une proposition · '+missing+' non trouvé(s)'+(incomplete.length?' · '+incomplete.length+' recherche(s) incomplète(s)':'')+'</p>'+
+    (trouble.length?'<p class="cover-warning">Certaines recherches n’ont pas abouti ('+esc(trouble.join(', '))+'). Réessayez plus tard pour les livres restants.</p>':'')+
+    (found.length?'<label class="cover-check-all"><input id="coverSelectAll" type="checkbox" onchange="selectAllCovers(this.checked)"> Tout sélectionner</label><div class="cover-review-list" id="coverReviewList">'+s.rows.map((r,i)=>{
+      if(!r?.candidates.length)return '';
+      let x=r.candidates[r.choice];
+      return '<article class="cover-review-row"><button type="button" class="cover-zoom" aria-label="Agrandir la couverture de '+esc(r.book.title)+'" onclick="previewMissingCover('+i+')"><img src="'+esc(x.cover)+'" alt="Couverture proposée"></button><div class="cover-review-info"><b>'+esc(r.book.title)+'</b><small>'+esc(r.book.author||'')+'</small><small>'+esc(coverCandidateLabel(x))+'</small>'+(r.candidates.length>1?'<label for="coverChoice'+i+'">Proposition</label><select id="coverChoice'+i+'" onchange="changeCoverChoice('+i+',this.value)">'+r.candidates.map((v,j)=>'<option value="'+j+'" '+(r.choice===j?'selected':'')+'>'+ (j+1)+' / '+r.candidates.length+' — '+esc(v.coverSource||'Bibliothèque')+' · '+esc(v.publisher||'Éditeur non confirmé')+'</option>').join('')+'</select>':'')+'</div><input class="cover-pick" type="checkbox" aria-label="Sélectionner la couverture de '+esc(r.book.title)+'" data-row="'+i+'" '+(r.checked?'checked':'')+' onchange="setCoverChecked('+i+',this.checked)"></article>'
+    }).join('')+'</div><button id="applyCoverSelection" class="red cover-apply" onclick="applyMissingCovers()">Enregistrer</button>':'<p>Aucune couverture disponible à valider.</p>')+
+    '<p id="coverApplyStatus" role="status"></p></div>');
+  if($('coverReviewList'))$('coverReviewList').scrollTop=scroll;
+  updateCoverChecks()
+}
+function updateCoverChecks(){
+  let s=liveCoverSession(),all=$('coverSelectAll'),apply=$('applyCoverSelection');if(!s||!all||!apply)return;
+  let rows=s.rows.filter(r=>r?.candidates.length),n=rows.filter(r=>r.checked).length;
+  all.checked=n===rows.length;all.indeterminate=n>0&&n<rows.length;
+  apply.disabled=n===0||!!s.saving;apply.textContent='Enregistrer '+n+' couverture'+(n>1?'s':'')
+}
+function setCoverChecked(i,v){let s=liveCoverSession();if(s?.rows[i]&&!s.saving){s.rows[i].checked=v;updateCoverChecks()}}
+function selectAllCovers(v){let s=liveCoverSession();if(!s||s.saving)return;s.rows.forEach(r=>{if(r?.candidates.length)r.checked=v});modal.querySelectorAll('.cover-pick').forEach(x=>x.checked=v);updateCoverChecks()}
+function changeCoverChoice(i,v){
+  let s=liveCoverSession(),r=s?.rows[i];if(!r?.candidates[Number(v)]||s.saving)return;
+  r.choice=Number(v);
+  let row=$('coverChoice'+i)?.closest('.cover-review-row'),x=r.candidates[r.choice];
+  if(row){row.querySelector('img').src=x.cover;row.querySelector('.cover-review-info small:last-of-type').textContent=coverCandidateLabel(x)}
+}
+function previewMissingCover(i){
+  let s=liveCoverSession(),r=s?.rows[i];if(!r||s.saving)return;
+  s.reviewScroll=$('coverReviewList')?.scrollTop||0;
+  let x=r.candidates[r.choice];
+  show('<div class="dialogtop"><h2>'+esc(r.book.title)+'</h2>'+btn('Retour','backToCoverResults()',true)+'</div><div class="cover-preview"><img src="'+esc(x.cover)+'" alt="Couverture proposée"><p>'+esc(coverCandidateLabel(x))+'</p></div>')
+}
+function backToCoverResults(){let s=liveCoverSession();if(s)showCoverResults(s.reviewScroll||0)}
+async function applyMissingCovers(){
+  let s=liveCoverSession();if(!s||s.saving)return;
+  let selected=s.rows.filter(r=>r?.checked&&r.candidates[r.choice]);if(!selected.length)return;
+  s.saving=true;updateCoverChecks();
+  let changes=[];
+  for(let r of selected){
+    let x=r.candidates[r.choice],target=books(s.c).find(b=>b.id===r.book.id);
+    // Never replace a real cover that was added meanwhile; no other book fields change.
+    if(!target||!needsCover(target)||!coverURL(x.cover))continue;
+    changes.push({target,cover:target.cover,source:target.coverSource});
+    target.cover=x.cover;target.coverSource=x.coverSource||'Open Library'
+  }
+  try{if(changes.length)await save()}
+  catch(e){
+    for(let x of changes){x.target.cover=x.cover;x.target.coverSource=x.source}
+    s.saving=false;
+    if(liveCoverSession()===s&&modal.open){updateCoverChecks();$('coverApplyStatus').textContent='Échec de sauvegarde. Réessayez.'}
+    return
+  }
+  if(liveCoverSession()!==s)return;
+  sessionImages.delete(s.c.id);missingCoverSession=null;
+  closeM();render();msg(changes.length+' couverture(s) enregistrée(s).')
+}
